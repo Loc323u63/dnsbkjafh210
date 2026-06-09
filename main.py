@@ -54,6 +54,30 @@ COLORS = {
 }
 
 
+def _is_headless_environment() -> bool:
+    """Проверяет, доступен ли графический дисплей для запуска Tkinter."""
+    if sys.platform.startswith("win") or sys.platform == "darwin":
+        return False
+    return not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
+
+
+def _format_startup_error(error: BaseException) -> str:
+    """Возвращает понятное пользователю сообщение для ошибок запуска GUI."""
+    message = str(error)
+    display_error_markers = (
+        "no display name",
+        "couldn't connect to display",
+        "could not connect to display",
+    )
+    has_display_error = any(marker in message.lower() for marker in display_error_markers)
+    if _is_headless_environment() or has_display_error:
+        return (
+            "Не удалось открыть графическое окно Tkinter: не найден доступный дисплей. "
+            "Запустите приложение в графической сессии или настройте переменную DISPLAY/WAYLAND_DISPLAY."
+        )
+    return message
+
+
 class PasswordManagerApp:
     """Главный класс приложения с графическим интерфейсом."""
 
@@ -986,14 +1010,38 @@ class PasswordManagerApp:
             messagebox.showerror("Ошибка", str(error))
 
 
+def _show_startup_error(message: str) -> None:
+    """Показывает ошибку запуска без повторного падения Tkinter в headless-среде."""
+    if _is_headless_environment():
+        print(f"Критическая ошибка запуска: {message}", file=sys.stderr)
+        return
+
+    try:
+        messagebox.showerror("Критическая ошибка", message)
+    except tk.TclError:
+        print(f"Критическая ошибка запуска: {message}", file=sys.stderr)
+
+
 def main() -> None:
     """Точка входа приложения."""
+    if _is_headless_environment():
+        error = tk.TclError("no display name and no DISPLAY/WAYLAND_DISPLAY")
+        message = _format_startup_error(error)
+        app_logger.log_error(f"Ошибка запуска GUI: {message}")
+        _show_startup_error(message)
+        sys.exit(1)
+
     try:
         app = PasswordManagerApp()
         app.run()
+    except tk.TclError as error:
+        message = _format_startup_error(error)
+        app_logger.log_error(f"Ошибка запуска GUI: {message}")
+        _show_startup_error(message)
+        sys.exit(1)
     except Exception as error:
         app_logger.log_error(f"Необработанная ошибка запуска: {error}")
-        messagebox.showerror("Критическая ошибка", str(error))
+        _show_startup_error(str(error))
         sys.exit(1)
 
 
